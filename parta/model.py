@@ -1,3 +1,5 @@
+import math
+
 import torch
 import torch.nn as nn
 from typing import Any, Dict, List
@@ -22,6 +24,59 @@ class LayerNorm(nn.Module):
         std=x.std(dim=-1,keepdim=True,unbiased=False)
         return self.gamma * (x-mean)/(std+self.eps)+self.beta
 
+# Multi-Head Self-Attention with Causal + Padding Masking
+
+class MultiHeadAttention(nn.Module):
+    def __init(self,d_model,n_heads,attn_mode="standard",tau=1.0):
+        super().__init__()
+        self.d_model=d_model
+        self.n_heads=n_heads
+        self.d_head=d_model//n_heads
+        self.attn_mode=attn_mode
+        self.tau=tau
+        assert d_model % n_heads == 0
+
+        self.WQ = nn.Linear(d_model,d_model,bias=False)
+        self.WK = nn.Linear(d_model,d_model,bias=False)
+        self.WV = nn.Linear(d_model,d_model,bias=False)
+        self.WO = nn.Linear(d_model,d_model,bias=False)
+
+    def forward(self,x,attention_mask=None):
+
+        B ,T ,_ = x.shape
+
+        q_prime=self.WQ(x)
+        k_prime=self.WK(x)
+        v_prime=self.WV(x)
+
+        Q=q_prime.view(B, T,self.n_heads,self.d_head).transpose(1, 2)
+        K=k_prime.view(B, T,self.n_heads,self.d_head).transpose(1, 2)
+        V=v_prime.view(B, T,self.n_heads,self.d_head).transpose(1, 2)
+
+        S= torch.matmul(Q,K.transpose(-2,-1))/ math.sqrt(self.d_head)
+
+        if self.attn_mode == "tanh_clipped":
+            S=self.tau * torch.tanh(S)
+
+        causal_mask = torch.triu(
+            torch.ones(T,T,device=x.device,dtype=torch.bool) ,diagonal=1
+        )
+
+        S=S.masked_fill_(causal_mask.unsqueeze(0).unsqueeze(0),float("-inf"))
+
+        if attention_mask is not None:
+            pad_mask=(attention_mask == 0).unsqueeze(1).unsqueeze(2)
+            S=S.masked_fill_(pad_mask,float("-inf"))
+
+        attn_weights=softmax(S,dim=-1)
+
+        attn_weights=attn_weights.masked_fill(torch.isnan(attn_weights),0.0)
+
+        out=torch.matmul(attn_weights,V)
+
+        out=out.transpose(1,2).contiguous().view(B,T,self.d_model)
+
+        return self.WO(out)
 
 
 class LanguageModel(nn.Module):
