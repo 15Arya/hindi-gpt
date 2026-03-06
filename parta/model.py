@@ -3,6 +3,11 @@ import torch.nn as nn
 from typing import Any, Dict, List
 
 
+def softmax(tensor,dim):
+    max_val=tensor.max(dim=dim,keepdim=True).values
+    exp_tensor=torch.exp(tensor-max_val)
+    return exp_tensor/tensor.sum(dim=dim,keepdim=True)
+
 class LanguageModel(nn.Module):
     """
     This is a stub class for the assignment.
