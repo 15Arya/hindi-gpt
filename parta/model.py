@@ -96,6 +96,25 @@ class FeedForward(nn.Module):
     def forward(self, x):
         return self.down_proj(F.gelu(self.up_proj(x)))
 
+# COMPONENT 4: Single Transformer Block  (Pre-LN architecture)
+
+class TransformerBlock(nn.Module):
+    def __init__(self, d_model, n_heads, d_ff=None, attn_mode='standard', tau=1.0):
+        super().__init__()
+        self.ln1 = LayerNorm(d_model)
+        self.attention = CausalSelfAttention(d_model, n_heads, attn_mode, tau)
+        self.ln2 = LayerNorm(d_model)
+        self.ff = FeedForward(d_model, d_ff)
+
+    def forward(self, x, attention_mask=None):
+        # Sub-layer 1: Attention with residual connection
+        z1 = x + self.attention(self.ln1(x), attention_mask)
+
+        # Implementing feed-forward logic with batching
+        z2 = z1 + self.ff(self.ln2(z1))
+
+        return z2
+
 
 class LanguageModel(nn.Module):
     """
