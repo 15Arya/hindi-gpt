@@ -4,8 +4,11 @@ import torch
 import torch.nn as nn
 from typing import Any, Dict, List
 
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
 
-def softmax(tensor,dim):
+def safe_softmax(tensor,dim):
     max_val=tensor.max(dim=dim,keepdim=True).values
     exp_tensor=torch.exp(tensor-max_val)
     return exp_tensor/tensor.sum(dim=dim,keepdim=True)
@@ -26,8 +29,8 @@ class LayerNorm(nn.Module):
 
 # Multi-Head Self-Attention with Causal + Padding Masking
 
-class MultiHeadAttention(nn.Module):
-    def __init(self,d_model,n_heads,attn_mode="standard",tau=1.0):
+class CausalSelfAttention(nn.Module):
+    def __init__(self,d_model,n_heads,attn_mode="standard",tau=1.0):
         super().__init__()
         self.d_model=d_model
         self.n_heads=n_heads
@@ -55,7 +58,8 @@ class MultiHeadAttention(nn.Module):
 
         S= torch.matmul(Q,K.transpose(-2,-1))/ math.sqrt(self.d_head)
 
-        if self.attn_mode == "tanh_clipped":
+
+        if self.attn_mode in ("tanh_clipped", "tanh-clipped"):
             S=self.tau * torch.tanh(S)
 
         causal_mask = torch.triu(
@@ -68,7 +72,7 @@ class MultiHeadAttention(nn.Module):
             pad_mask=(attention_mask == 0).unsqueeze(1).unsqueeze(2)
             S=S.masked_fill_(pad_mask,float("-inf"))
 
-        attn_weights=softmax(S,dim=-1)
+        attn_weights=safe_softmax(S,dim=-1)
 
         attn_weights=attn_weights.masked_fill(torch.isnan(attn_weights),0.0)
 
@@ -77,6 +81,20 @@ class MultiHeadAttention(nn.Module):
         out=out.transpose(1,2).contiguous().view(B,T,self.d_model)
 
         return self.WO(out)
+
+
+# COMPONENT 3: Feed-Forward Network
+
+class FeedForward(nn.Module):
+    def __init__(self, d_model, d_ff=None):
+        super().__init__()
+        if d_ff is None:
+            d_ff = 4 * d_model
+        self.up_proj = nn.Linear(d_model, d_ff)
+        self.down_proj = nn.Linear(d_ff, d_model)
+
+    def forward(self, x):
+        return self.down_proj(F.gelu(self.up_proj(x)))
 
 
 class LanguageModel(nn.Module):
@@ -93,15 +111,12 @@ class LanguageModel(nn.Module):
         super().__init__()
 
     def set_weights(self, weights: Dict[str, Any]):
-        """
-        Set the model's weights based on the provided dictionary.
-        The weights dictionary will contain all necessary parameters to initialize the model's layers.
-        You should ensure that the weights are correctly assigned to the corresponding layers in your model.
+            """
+            Manually assign weights from the TA's dictionary to the PyTorch parameters.
+            """
 
-        Parameters:
-            - weights: A dictionary containing the model's weights. The structure of this dictionary will depend on how you design your model.
-        """
-        raise NotImplementedError("Implement set_weights as described in assignment document")
+            raise NotImplementedError("Implement set_weights as described in assignment document")
+
 
     def forward(self, input_ids: torch.Tensor, attention_mask: torch.Tensor) -> torch.Tensor:
         """
