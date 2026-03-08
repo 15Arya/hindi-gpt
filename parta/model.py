@@ -1,7 +1,5 @@
 import math
 
-import torch
-import torch.nn as nn
 from typing import Any, Dict, List
 
 import torch
@@ -11,7 +9,7 @@ import torch.nn.functional as F
 def safe_softmax(tensor,dim):
     max_val=tensor.max(dim=dim,keepdim=True).values
     exp_tensor=torch.exp(tensor-max_val)
-    return exp_tensor/tensor.sum(dim=dim,keepdim=True)
+    return exp_tensor / exp_tensor.sum(dim=dim, keepdim=True)
 
 # Component -1 Layer Normalization
 
@@ -230,10 +228,9 @@ class LanguageModel(nn.Module):
                     WK_concat = torch.cat(WK_heads, dim=0)
                     WV_concat = torch.cat(WV_heads, dim=0)
 
-
-                    layer.attention.WQ.weight.copy_(WQ_concat)
-                    layer.attention.WK.weight.copy_(WK_concat)
-                    layer.attention.WV.weight.copy_(WV_concat)
+                    layer.attention.WQ.weight.copy_(WQ_concat.T)
+                    layer.attention.WK.weight.copy_(WK_concat.T)
+                    layer.attention.WV.weight.copy_(WV_concat.T)
 
 
 
