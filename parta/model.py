@@ -146,13 +146,96 @@ class LanguageModel(nn.Module):
         """
         self.config = config
         super().__init__()
+        vocab_size = config['vocab_size']
+        d_model = config['d_model']
+        n_heads = config['n_heads']
+        n_layers = config['n_layers']
+        max_seq_len = config.get('max_seq_len', 2048)
+        d_ff = config.get('d_ff', 4 * d_model)
+        attn_mode = config.get('mode', 'standard')
+        tau = config.get('tau', 1.0)
+
+        self.d_model = d_model
+
+        # Token embedding: integer ID -> dense vector
+        self.token_embedding = nn.Embedding(vocab_size, d_model)
+
+        # Positional encoding
+        self.positional_encoding = PositionalEncoding(d_model, max_seq_len)
+
+        # Stack of transformer blocks
+        self.layers = nn.ModuleList([
+            TransformerBlock(d_model, n_heads, d_ff, attn_mode, tau)
+            for _ in range(n_layers)
+        ])
+
+        # Final layer norm
+        self.final_ln = LayerNorm(d_model)
+
+        # Output head: d_model -> vocab_size
+        self.lm_head = nn.Linear(d_model, vocab_size, bias=False)
 
     def set_weights(self, weights: Dict[str, Any]):
             """
             Manually assign weights from the TA's dictionary to the PyTorch parameters.
             """
 
-            raise NotImplementedError("Implement set_weights as described in assignment document")
+            with torch.no_grad():
+
+
+                # W_vocab is (vocab_size, d_model), which matches nn.Embedding exactly.
+                self.token_embedding.weight.copy_(weights["W_vocab"].T)
+
+                # W_devocab is (d_model, vocab_size) but nn.Linear wants (vocab_size, d_model). We transpose (.T).
+                self.lm_head.weight.copy_(weights["W_devocab"].T)
+
+                # Final Layer Norm
+                self.final_ln.gamma.copy_(weights["gamma_final"])
+                self.final_ln.beta.copy_(weights["beta_final"])
+
+
+                for l, layer in enumerate(self.layers):
+                    layer_idx = l + 1  s
+
+                    # --- Layer Norms ---
+                    layer.ln1.gamma.copy_(weights[f"gamma_{layer_idx}_1"])
+                    layer.ln1.beta.copy_(weights[f"beta_{layer_idx}_1"])
+                    layer.ln2.gamma.copy_(weights[f"gamma_{layer_idx}_2"])
+                    layer.ln2.beta.copy_(weights[f"beta_{layer_idx}_2"])
+
+                    # --- Feed Forward Network ---
+                    # PyTorch nn.Linear expects (out_features, in_features), so we transpose the TA's weights
+                    layer.ff.up_proj.weight.copy_(weights[f"W_{layer_idx}_up"].T)
+                    layer.ff.up_proj.bias.copy_(weights[f"b_{layer_idx}_up"])
+                    layer.ff.down_proj.weight.copy_(weights[f"W_{layer_idx}_down"].T)
+                    layer.ff.down_proj.bias.copy_(weights[f"b_{layer_idx}_down"])
+
+                    # --- Multi-Head Attention ---
+
+                    layer.attention.WO.weight.copy_(weights[f"W_{layer_idx}_O"].T)
+
+
+                    n_heads = self.config['n_heads']
+                    WQ_heads = []
+                    WK_heads = []
+                    WV_heads = []
+
+                    for h in range(1, n_heads + 1):
+                        WQ_heads.append(weights[f"W_{layer_idx}_Q_{h}"])
+                        WK_heads.append(weights[f"W_{layer_idx}_K_{h}"])
+                        WV_heads.append(weights[f"W_{layer_idx}_V_{h}"])
+
+                    # Concatenate vertically (dim=0) because weights are (d_head, d_model)
+                    WQ_concat = torch.cat(WQ_heads, dim=0)
+                    WK_concat = torch.cat(WK_heads, dim=0)
+                    WV_concat = torch.cat(WV_heads, dim=0)
+
+
+                    layer.attention.WQ.weight.copy_(WQ_concat)
+                    layer.attention.WK.weight.copy_(WK_concat)
+                    layer.attention.WV.weight.copy_(WV_concat)
+
+
 
 
     def forward(self, input_ids: torch.Tensor, attention_mask: torch.Tensor) -> torch.Tensor:
@@ -167,7 +250,21 @@ class LanguageModel(nn.Module):
             - A tensor of shape (batch_size, sequence_len, vocab_size) containing the logits for each token in the vocabulary.
             Logits are the raw, unnormalized scores output by the model, which can be converted to probabilities using a softmax function.
         """
+
+        x = self.token_embedding(input_ids)
+
+        x = self.positional_encoding(x)
+
+        for layer in self.layers:
+            x = layer(x, attention_mask)
+
+        x = self.final_ln(x)
+
+        logits = self.lm_head(x)
+
+        return logits
         raise NotImplementedError("Implement forward as described in assignment document")
+
 
 
 
