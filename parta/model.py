@@ -195,7 +195,7 @@ class LanguageModel(nn.Module):
 
 
                 for l, layer in enumerate(self.layers):
-                    layer_idx = l + 1  s
+                    layer_idx = l + 1
 
                     # --- Layer Norms ---
                     layer.ln1.gamma.copy_(weights[f"gamma_{layer_idx}_1"])
@@ -288,4 +288,27 @@ def collate_fn(batch: Dict[str, List[torch.tensor]]) -> Dict[str, torch.Tensor]:
     Ensure that the function takes in a batch of data and outputs a dictionary of tensors ready to be fed into the model.
     """
     PAD_ID = 0  # Assume 0 is the padding token ID
+    input_ids_list = batch["input_ids"]
+    attention_mask_list = batch["attention_mask"]
+
+    # Find the longest sequence in this batch
+    max_len = max(t.size(0) for t in input_ids_list)
+
+    padded_input_ids = []
+    padded_attention_masks = []
+
+    for ids, mask in zip(input_ids_list, attention_mask_list):
+        pad_len = max_len - ids.size(0)
+
+        # Pad on the right side
+        padded_ids = F.pad(ids, (0, pad_len), value=PAD_ID)
+        padded_mask = F.pad(mask, (0, pad_len), value=0)
+
+        padded_input_ids.append(padded_ids)
+        padded_attention_masks.append(padded_mask)
+
+    return {
+        "input_ids": torch.stack(padded_input_ids),
+        "attention_mask": torch.stack(padded_attention_masks),
+    }
     raise NotImplementedError("Implement collate_fn as described in assignment document")
