@@ -64,7 +64,10 @@ class CausalSelfAttention(nn.Module):
             torch.ones(T,T,device=x.device,dtype=torch.bool) ,diagonal=1
         )
 
-        S=S.masked_fill_(causal_mask.unsqueeze(0).unsqueeze(0),float("-inf"))
+        self.register_buffer('causal_mask', causal_mask)
+
+        # In forward(), just slice — no allocation
+        S = S.masked_fill(self.causal_mask[:T, :T].unsqueeze(0).unsqueeze(0), float('-inf'))
 
         if attention_mask is not None:
             pad_mask=(attention_mask == 0).unsqueeze(1).unsqueeze(2)
