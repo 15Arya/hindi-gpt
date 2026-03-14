@@ -75,6 +75,70 @@ class BPETokenizer:
                     word_freqs[token_seq] += 1
         return word_freqs
 
+    def _get_pair_stats(self, word_freqs):
+
+        digram_stats = defaultdict(int)
+        for word_tokens, freq in word_freqs.items():
+            for i in range(len(word_tokens) - 1):
+                pair = (word_tokens[i], word_tokens[i + 1])
+                digram_stats[pair] += freq
+        return digram_stats
+
+    def _atomic_merge_step(self, word_list, pair, new_token):
+
+        new_word = []
+        i = 0
+        while i < len(word_list):
+            # Check if current position matches the pair
+            if i < len(word_list) - 1 and word_list[i] == pair[0] and word_list[i + 1] == pair[1]:
+                new_word.append(new_token)
+                i += 2  # Skip both tokens of the pair
+            else:
+                new_word.append(word_list[i])
+                i += 1
+        return new_word
+
+    def train(self, corpus):
+
+        # Step 1: Build initial character-level vocabulary
+        self._build_initial_vocab(corpus)
+
+        # Step 2: Build word frequency table
+        word_freqs = self._build_word_freqs(corpus)
+
+        # Step 3: Iteratively merge pairs until we reach target vocab size
+        num_merges = self.target_vocab_size - len(self.token_to_id)
+
+        # Begin iterative vocabulary construction.
+        for _ in range(num_merges):
+            # Count all pair frequencies
+            digram_stats = self._get_pair_stats(word_freqs)
+
+            if not digram_stats:
+                break  # No more pairs to merge
+
+            # Find the most frequent pair (tie-break by lexicographic order)
+            best_pair = max(digram_stats, key=lambda p: (digram_stats[p], p))
+
+            # Create the new merged token
+            new_token = best_pair[0] + best_pair[1]
+
+            # Add new token to vocabulary
+            idx = len(self.token_to_id)
+            self.token_to_id[new_token] = idx
+            self.id_to_token[idx] = new_token
+
+            # Record the merge
+            self.merges.append(best_pair)
+
+            # Apply merge to all words in word_freqs
+            new_word_freqs = {}
+            for word_tokens, freq in word_freqs.items():
+                new_tokens = self._atomic_merge_step(list(word_tokens), best_pair, new_token)
+                new_word_freqs[tuple(new_tokens)] = freq
+            word_freqs = new_word_freqs
+        # raise NotImplementedError("Training method not implemented yet.")
+
     def get_vocab_size(self):
         """Return the current vocabulary size."""
         return len(self.token_to_id)
