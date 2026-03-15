@@ -139,6 +139,87 @@ class BPETokenizer:
             word_freqs = new_word_freqs
         # raise NotImplementedError("Training method not implemented yet.")
 
+    def encode(self, text):
+
+        # Begin encoding the user given input text.
+        token_ids = []
+        words = text.split()
+
+        for word in words:
+            # Start with character-level tokens
+            tokens = self._tokenize_word(word)
+
+            # Apply all merges in order
+            for pair in self.merges:
+                new_token = pair[0] + pair[1]
+                tokens = self._atomic_merge_step(tokens, pair, new_token)
+
+            # Convert tokens to IDs
+            for token in tokens:
+                if token in self.token_to_id:
+                    token_ids.append(self.token_to_id[token])
+                else:
+                    token_ids.append(self.token_to_id[self.UNK_TOKEN])
+
+        return token_ids
+        # raise NotImplementedError("Encoding method not implemented yet.")
+
+    def decode(self, token_ids):
+
+        # Begin decoding the user given input text.
+        tokens = []
+        for tid in token_ids:
+            if tid in self.id_to_token:
+                tokens.append(self.id_to_token[tid])
+            else:
+                tokens.append(self.UNK_TOKEN)
+
+        # Join tokens and handle end-of-word markers
+        text = ""
+        for token in tokens:
+            if token in self.special_tokens:
+                continue
+            if token == self.EOW_TOKEN:
+                text += " "
+            elif token.endswith(self.EOW_TOKEN):
+                # Token contains EOW marker at the end
+                text += token[:-len(self.EOW_TOKEN)] + " "
+            else:
+                text += token
+
+        # Remove trailing space
+        return text.rstrip()
+        # raise NotImplementedError("Decoding method not implemented yet.")
+
+    def save(self, filepath):
+
+        os.makedirs(filepath, exist_ok=True)
+
+        data = {
+            "target_vocab_size": self.target_vocab_size,
+            "special_tokens": self.special_tokens,
+            "token_to_id": self.token_to_id,
+            "merges": [(p[0], p[1]) for p in self.merges],
+        }
+
+        with open(os.path.join(filepath, "tokenizer.json"), "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+        # raise NotImplementedError("Save method not implemented yet.")
+
+    def load(self, filepath):
+
+        with open(os.path.join(filepath, "tokenizer.json"), "r", encoding="utf-8") as f:
+            data = json.load(f)
+
+        self.target_vocab_size = data["target_vocab_size"]
+        self.special_tokens = data["special_tokens"]
+        self.token_to_id = data["token_to_id"]
+        self.merges = [(p[0], p[1]) for p in data["merges"]]
+
+        # Rebuild reverse mapping
+        self.id_to_token = {int(v): k for k, v in self.token_to_id.items()}
+        # raise NotImplementedError("Load method not implemented yet.")
+
     def get_vocab_size(self):
         """Return the current vocabulary size."""
         return len(self.token_to_id)
