@@ -30,39 +30,28 @@ class BPETokenizer:
         # raise NotImplementedError("BPETokenizer initialization not implemented yet.")
 
     def _build_initial_vocab(self, corpus):
-
-        # Start with special tokens
         self.token_to_id = {}
         self.id_to_token = {}
-
         for token in self.special_tokens:
             idx = len(self.token_to_id)
             self.token_to_id[token] = idx
             self.id_to_token[idx] = token
-
-        # Add end-of-word marker
         idx = len(self.token_to_id)
         self.token_to_id[self.EOW_TOKEN] = idx
         self.id_to_token[idx] = self.EOW_TOKEN
-
-        # Find all unique characters in corpus
-        chars = set()
-        for line in corpus:
-            for ch in line:
-                chars.add(ch)
-
-        # Add characters sorted for deterministic behavior
-        for ch in sorted(chars):
-            if ch not in self.token_to_id:
-                idx = len(self.token_to_id)
-                self.token_to_id[ch] = idx
-                self.id_to_token[idx] = ch
+        # Byte-level: add all 256 bytes as base tokens
+        for b in range(256):
+            token = bytes([b])  # raw byte as token
+            idx = len(self.token_to_id)
+            self.token_to_id[token] = idx
+            self.id_to_token[idx] = token
 
     def _tokenize_word(self, word):
-
         if not word:
             return []
-        return list(word) + [self.EOW_TOKEN]
+        # Convert word to bytes, each byte is a token
+        byte_tokens = [bytes([b]) for b in word.encode('utf-8')]
+        return byte_tokens + [self.EOW_TOKEN]
 
     def _build_word_freqs(self, corpus):
 
@@ -100,13 +89,13 @@ class BPETokenizer:
 
     def train(self, corpus):
 
-        # Step 1: Build initial character-level vocabulary
+        #  Build initial character-level vocabulary
         self._build_initial_vocab(corpus)
 
-        # Step 2: Build word frequency table
+        #  Build word frequency table
         word_freqs = self._build_word_freqs(corpus)
 
-        # Step 3: Iteratively merge pairs until we reach target vocab size
+        # Iteratively merge pairs until we reach target vocab size
         num_merges = self.target_vocab_size - len(self.token_to_id)
 
         # Begin iterative vocabulary construction.
@@ -117,12 +106,25 @@ class BPETokenizer:
             if not digram_stats:
                 break  # No more pairs to merge
 
-            # Find the most frequent pair (tie-break by lexicographic order)
-            best_pair = max(digram_stats, key=lambda p: (digram_stats[p], p))
 
-            # Create the new merged token
-            new_token = best_pair[0] + best_pair[1]
+            def _pair_sort_key(p):
 
+                a = p[0].hex() if isinstance(p[0], bytes) else p[0]
+                b = p[1].hex() if isinstance(p[1], bytes) else p[1]
+                return (digram_stats[p], a, b)
+
+            best_pair = max(digram_stats, key=_pair_sort_key)
+
+            # Handle bytes + bytes, bytes + str, str + bytes, str + str
+            a, b = best_pair
+            if isinstance(a, bytes) and isinstance(b, bytes):
+                new_token = a + b
+            elif isinstance(a, bytes) and isinstance(b, str):
+                new_token = a + b.encode('utf-8')
+            elif isinstance(a, str) and isinstance(b, bytes):
+                new_token = a.encode('utf-8') + b
+            else:
+                new_token = a + b
             # Add new token to vocabulary
             idx = len(self.token_to_id)
             self.token_to_id[new_token] = idx
@@ -139,6 +141,16 @@ class BPETokenizer:
             word_freqs = new_word_freqs
         # raise NotImplementedError("Training method not implemented yet.")
 
+    def _merge_tokens(self, a, b):
+
+        if isinstance(a, bytes) and isinstance(b, bytes):
+            return a + b
+        elif isinstance(a, bytes) and isinstance(b, str):
+            return a + b.encode('utf-8')
+        elif isinstance(a, str) and isinstance(b, bytes):
+            return a.encode('utf-8') + b
+        return a + b
+
     def encode(self, text):
 
         # Begin encoding the user given input text.
@@ -151,7 +163,16 @@ class BPETokenizer:
 
             # Apply all merges in order
             for pair in self.merges:
-                new_token = pair[0] + pair[1]
+
+                a, b = pair
+                if isinstance(a, bytes) and isinstance(b, bytes):
+                    new_token = a + b
+                elif isinstance(a, bytes) and isinstance(b, str):
+                    new_token = a + b.encode('utf-8')
+                elif isinstance(a, str) and isinstance(b, bytes):
+                    new_token = a.encode('utf-8') + b
+                else:
+                    new_token = a + b
                 tokens = self._atomic_merge_step(tokens, pair, new_token)
 
             # Convert tokens to IDs
@@ -165,7 +186,6 @@ class BPETokenizer:
         # raise NotImplementedError("Encoding method not implemented yet.")
 
     def decode(self, token_ids):
-
         # Begin decoding the user given input text.
         tokens = []
         for tid in token_ids:
@@ -174,51 +194,74 @@ class BPETokenizer:
             else:
                 tokens.append(self.UNK_TOKEN)
 
-        # Join tokens and handle end-of-word markers
-        text = ""
+        eow_bytes = self.EOW_TOKEN.encode('utf-8')  # b'</w>'
+
+        byte_buffer = b""
+        text_parts = []
         for token in tokens:
             if token in self.special_tokens:
                 continue
             if token == self.EOW_TOKEN:
-                text += " "
-            elif token.endswith(self.EOW_TOKEN):
-                # Token contains EOW marker at the end
-                text += token[:-len(self.EOW_TOKEN)] + " "
-            else:
-                text += token
+                # String EOW (not merged with anything)
+                text_parts.append(byte_buffer.decode('utf-8', errors='replace'))
+                text_parts.append(" ")
+                byte_buffer = b""
+            elif isinstance(token, bytes):
+                if token.endswith(eow_bytes):
+                    # Merged token ending with </w> in bytes
+                    byte_buffer += token[:-len(eow_bytes)]
+                    text_parts.append(byte_buffer.decode('utf-8', errors='replace'))
+                    text_parts.append(" ")
+                    byte_buffer = b""
+                else:
+                    byte_buffer += token
+            elif isinstance(token, str):
+                byte_buffer += token.encode('utf-8')
 
-        # Remove trailing space
-        return text.rstrip()
-        # raise NotImplementedError("Decoding method not implemented yet.")
+        if byte_buffer:
+            text_parts.append(byte_buffer.decode('utf-8', errors='replace'))
+
+        return "".join(text_parts).rstrip()
+
+    def _token_to_str(self, token):
+
+        if isinstance(token, bytes):
+            return "BYTE:" + token.hex()
+        return token
+
+    def _str_to_token(self, s):
+
+        if isinstance(s, str) and s.startswith("BYTE:"):
+            return bytes.fromhex(s[5:])
+        return s
 
     def save(self, filepath):
 
         os.makedirs(filepath, exist_ok=True)
-
+        # Convert byte tokens to hex strings for JSON
+        safe_token_to_id = {self._token_to_str(k): v for k, v in self.token_to_id.items()}
+        safe_merges = [(self._token_to_str(p[0]), self._token_to_str(p[1])) for p in self.merges]
         data = {
             "target_vocab_size": self.target_vocab_size,
             "special_tokens": self.special_tokens,
-            "token_to_id": self.token_to_id,
-            "merges": [(p[0], p[1]) for p in self.merges],
+            "token_to_id": safe_token_to_id,
+            "merges": safe_merges,
         }
-
         with open(os.path.join(filepath, "tokenizer.json"), "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False, indent=2)
-        # raise NotImplementedError("Save method not implemented yet.")
 
     def load(self, filepath):
 
         with open(os.path.join(filepath, "tokenizer.json"), "r", encoding="utf-8") as f:
             data = json.load(f)
-
         self.target_vocab_size = data["target_vocab_size"]
         self.special_tokens = data["special_tokens"]
-        self.token_to_id = data["token_to_id"]
-        self.merges = [(p[0], p[1]) for p in data["merges"]]
 
-        # Rebuild reverse mapping
+        # Convert hex strings back to byte tokens
+
+        self.token_to_id = {self._str_to_token(k): v for k, v in data["token_to_id"].items()}
+        self.merges = [(self._str_to_token(p[0]), self._str_to_token(p[1])) for p in data["merges"]]
         self.id_to_token = {int(v): k for k, v in self.token_to_id.items()}
-        # raise NotImplementedError("Load method not implemented yet.")
 
     def get_vocab_size(self):
         """Return the current vocabulary size."""
