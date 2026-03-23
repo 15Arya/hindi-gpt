@@ -174,7 +174,7 @@ def main(args):
     max_seq_len = 512
     batch_size = 64
     learning_rate = 3e-4
-    num_epochs = 15
+    num_epochs = 20
     d_model = 256
     n_heads = 8
     n_layers = 6
