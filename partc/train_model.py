@@ -53,7 +53,8 @@ class TextDataset(Dataset):
                     continue
                 ids = ids[:max_seq_len + 1]
                 self.samples.append(torch.tensor(ids, dtype=torch.long))
-                self.char_counts.append(len(line))
+                truncated_text = tokenizer.decode(ids)
+                self.char_counts.append(len(truncated_text))
 
     def __len__(self):
         return len(self.samples)
