@@ -99,3 +99,16 @@ All queries and discussion related to the assignment must be done on Piazza. Any
 ----
 
 Good luck with the assignment! We hope you find this a rewarding learning experience.
+
+
+## Credits and changes in this copy
+
+The original implementation is by [fcpratik](https://github.com/fcpratik/COL772-HindiLLM-2025MCS2096), built on the [COL772 starter code](https://github.com/vasco95/COL772-HindiLLM).
+
+Changes made in this copy, with AI assistance:
+
+- Added a per-word cache to `BPETokenizer.encode()` so repeated words are only encoded once.
+- Fixed checkpoints so a saved model can be loaded again. The causal mask is no longer saved with the weights.
+- Made the `dropout` setting work. The model previously ignored it.
+- Added a `<bos>` token to each line so the first token is counted in the score.
+- Added tokenizer and model tests. Run them with `python3 -m unittest` (the model tests need PyTorch).

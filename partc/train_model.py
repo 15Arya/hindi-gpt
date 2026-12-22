@@ -81,7 +81,8 @@ class TextDataset(Dataset):
                 line = line.strip()
                 if not line:
                     continue
-                ids = tokenizer.encode(line)
+                # Start with <bos> so the first real token is also predicted
+                ids = [tokenizer.token_to_id["<bos>"]] + tokenizer.encode(line)
                 if len(ids) < 2:
                     continue
                 ids = ids[:max_seq_len + 1]

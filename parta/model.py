@@ -28,7 +28,7 @@ class LayerNorm(nn.Module):
 # Multi-Head Self-Attention with Causal + Padding Masking
 
 class CausalSelfAttention(nn.Module):
-    def __init__(self,d_model,n_heads,attn_mode="standard",tau=1.0):
+    def __init__(self,d_model,n_heads,attn_mode="standard",tau=1.0,dropout=0.0):
         super().__init__()
         self.d_model=d_model
         self.n_heads=n_heads
@@ -41,6 +41,7 @@ class CausalSelfAttention(nn.Module):
         self.WK = nn.Linear(d_model,d_model,bias=False)
         self.WV = nn.Linear(d_model,d_model,bias=False)
         self.WO = nn.Linear(d_model,d_model,bias=False)
+        self.attn_dropout = nn.Dropout(dropout)
 
     def forward(self,x,attention_mask=None):
 
@@ -64,10 +65,8 @@ class CausalSelfAttention(nn.Module):
             torch.ones(T,T,device=x.device,dtype=torch.bool) ,diagonal=1
         )
 
-        self.register_buffer('causal_mask', causal_mask)
-
-        # In forward(), just slice — no allocation
-        S = S.masked_fill(self.causal_mask[:T, :T].unsqueeze(0).unsqueeze(0), float('-inf'))
+        # Kept as a local variable so it is not saved in checkpoints
+        S = S.masked_fill(causal_mask.unsqueeze(0).unsqueeze(0), float('-inf'))
 
         if attention_mask is not None:
             pad_mask=(attention_mask == 0).unsqueeze(1).unsqueeze(2)
@@ -76,6 +75,8 @@ class CausalSelfAttention(nn.Module):
         attn_weights=safe_softmax(S,dim=-1)
 
         attn_weights=attn_weights.masked_fill(torch.isnan(attn_weights),0.0)
+
+        attn_weights=self.attn_dropout(attn_weights)
 
         out=torch.matmul(attn_weights,V)
 
@@ -100,19 +101,20 @@ class FeedForward(nn.Module):
 # COMPONENT 4: Single Transformer Block  (Pre-LN architecture)
 
 class TransformerBlock(nn.Module):
-    def __init__(self, d_model, n_heads, d_ff=None, attn_mode='standard', tau=1.0):
+    def __init__(self, d_model, n_heads, d_ff=None, attn_mode='standard', tau=1.0, dropout=0.0):
         super().__init__()
         self.ln1 = LayerNorm(d_model)
-        self.attention = CausalSelfAttention(d_model, n_heads, attn_mode, tau)
+        self.attention = CausalSelfAttention(d_model, n_heads, attn_mode, tau, dropout)
         self.ln2 = LayerNorm(d_model)
         self.ff = FeedForward(d_model, d_ff)
+        self.resid_dropout = nn.Dropout(dropout)
 
     def forward(self, x, attention_mask=None):
         # Sub-layer 1: Attention with residual connection
-        z1 = x + self.attention(self.ln1(x), attention_mask)
+        z1 = x + self.resid_dropout(self.attention(self.ln1(x), attention_mask))
 
         # Implementing feed-forward logic with batching
-        z2 = z1 + self.ff(self.ln2(z1))
+        z2 = z1 + self.resid_dropout(self.ff(self.ln2(z1)))
 
         return z2
 
@@ -155,6 +157,7 @@ class LanguageModel(nn.Module):
         d_ff = config.get('d_ff', 4 * d_model)
         attn_mode = config.get('mode', 'standard')
         tau = config.get('tau', 1.0)
+        dropout = config.get('dropout', 0.0)
 
         self.d_model = d_model
 
@@ -163,10 +166,11 @@ class LanguageModel(nn.Module):
 
         # Positional encoding
         self.positional_encoding = PositionalEncoding(d_model, max_seq_len)
+        self.embedding_dropout = nn.Dropout(dropout)
 
         # Stack of transformer blocks
         self.layers = nn.ModuleList([
-            TransformerBlock(d_model, n_heads, d_ff, attn_mode, tau)
+            TransformerBlock(d_model, n_heads, d_ff, attn_mode, tau, dropout)
             for _ in range(n_layers)
         ])
 
@@ -253,7 +257,7 @@ class LanguageModel(nn.Module):
 
         x = self.token_embedding(input_ids)
 
-        x = self.positional_encoding(x)
+        x = self.embedding_dropout(self.positional_encoding(x))
 
         for layer in self.layers:
             x = layer(x, attention_mask)

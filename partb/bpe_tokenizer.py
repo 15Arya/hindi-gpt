@@ -27,6 +27,9 @@ class BPETokenizer:
 
         # Merge rules learned during training (in order)
         self.merges = []
+
+        # Word -> token IDs. Valid only for the current merges and vocabulary.
+        self._encode_cache = {}
         # raise NotImplementedError("BPETokenizer initialization not implemented yet.")
 
     def _build_initial_vocab(self, corpus):
@@ -88,6 +91,8 @@ class BPETokenizer:
         return new_word
 
     def train(self, corpus):
+
+        self._encode_cache = {}
 
         #  Build initial character-level vocabulary
         self._build_initial_vocab(corpus)
@@ -151,39 +156,27 @@ class BPETokenizer:
             return a.encode('utf-8') + b
         return a + b
 
+    def _encode_word(self, word):
+        """Return the token IDs for a single whitespace-free word."""
+        # Start with byte-level tokens, then apply all merges in order
+        tokens = self._tokenize_word(word)
+        for pair in self.merges:
+            if len(tokens) == 1:
+                break  # Nothing left to merge
+            tokens = self._atomic_merge_step(tokens, pair, self._merge_tokens(*pair))
+
+        unk_id = self.token_to_id[self.UNK_TOKEN]
+        return [self.token_to_id.get(token, unk_id) for token in tokens]
+
     def encode(self, text):
 
         # Begin encoding the user given input text.
         token_ids = []
-        words = text.split()
-
-        for word in words:
-            # Start with character-level tokens
-            tokens = self._tokenize_word(word)
-
-            # Apply all merges in order
-            for pair in self.merges:
-
-                a, b = pair
-                if isinstance(a, bytes) and isinstance(b, bytes):
-                    new_token = a + b
-                elif isinstance(a, bytes) and isinstance(b, str):
-                    new_token = a + b.encode('utf-8')
-                elif isinstance(a, str) and isinstance(b, bytes):
-                    new_token = a.encode('utf-8') + b
-                else:
-                    new_token = a + b
-                tokens = self._atomic_merge_step(tokens, pair, new_token)
-
-            # Convert tokens to IDs
-            for token in tokens:
-                if token in self.token_to_id:
-                    token_ids.append(self.token_to_id[token])
-                else:
-                    token_ids.append(self.token_to_id[self.UNK_TOKEN])
-
+        for word in text.split():
+            if word not in self._encode_cache:
+                self._encode_cache[word] = self._encode_word(word)
+            token_ids.extend(self._encode_cache[word])
         return token_ids
-        # raise NotImplementedError("Encoding method not implemented yet.")
 
     def decode(self, token_ids):
         # Begin decoding the user given input text.
@@ -254,6 +247,7 @@ class BPETokenizer:
 
         with open(os.path.join(filepath, "tokenizer.json"), "r", encoding="utf-8") as f:
             data = json.load(f)
+        self._encode_cache = {}
         self.target_vocab_size = data["target_vocab_size"]
         self.special_tokens = data["special_tokens"]
 
